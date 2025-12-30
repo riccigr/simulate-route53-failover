@@ -1,0 +1,153 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Route 53 Health Checks and DNS Records for Global API POC - Simplified'
+
+Parameters:
+  HostedZoneId:
+    Type: String
+    Description: 'Route 53 Hosted Zone ID for the domain'
+  
+  DomainName:
+    Type: String
+    Default: 'api-poc.example.com'
+    Description: 'Domain name for the API'
+  
+  PrimaryApiGatewayUrl:
+    Type: String
+    Description: 'API Gateway URL for primary region (without https://)'
+  
+  SecondaryApiGatewayUrl:
+    Type: String
+    Description: 'API Gateway URL for secondary region (without https://)'
+  
+  PrimaryCloudFrontDomain:
+    Type: String
+    Description: 'CloudFront domain name for primary region'
+  
+  SecondaryCloudFrontDomain:
+    Type: String
+    Description: 'CloudFront domain name for secondary region'
+
+Resources:
+  # Health Check for Primary Region (us-east-1)
+  HealthCheckPrimary:
+    Type: AWS::Route53::HealthCheck
+    Properties:
+      Type: HTTPS
+      ResourcePath: '/prod/health'
+      FullyQualifiedDomainName: !Ref PrimaryApiGatewayUrl
+      Port: 443
+      RequestInterval: 30
+      FailureThreshold: 3
+      MeasureLatency: true
+      Regions:
+        - us-east-1
+        - us-west-1
+        - eu-west-1
+      Tags:
+        - Key: Name
+          Value: 'Primary-Region-Health-Check'
+        - Key: Region
+          Value: 'us-east-1'
+
+  # Health Check for Secondary Region (ap-southeast-1)
+  HealthCheckSecondary:
+    Type: AWS::Route53::HealthCheck
+    Properties:
+      Type: HTTPS
+      ResourcePath: '/prod/health'
+      FullyQualifiedDomainName: !Ref SecondaryApiGatewayUrl
+      Port: 443
+      RequestInterval: 30
+      FailureThreshold: 3
+      MeasureLatency: true
+      Regions:
+        - us-east-1
+        - us-west-1
+        - eu-west-1
+      Tags:
+        - Key: Name
+          Value: 'Secondary-Region-Health-Check'
+        - Key: Region
+          Value: 'ap-southeast-1'
+
+  # DNS Record for Primary Region (Latency-based routing)
+  DNSRecordPrimary:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref DomainName
+      Type: CNAME
+      TTL: 60
+      SetIdentifier: 'Primary-us-east-1'
+      Region: 'us-east-1'
+      HealthCheckId: !Ref HealthCheckPrimary
+      ResourceRecords:
+        - !Ref PrimaryCloudFrontDomain
+
+  # DNS Record for Secondary Region (Latency-based routing)
+  DNSRecordSecondary:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref DomainName
+      Type: CNAME
+      TTL: 60
+      SetIdentifier: 'Secondary-ap-southeast-1'
+      Region: 'ap-southeast-1'
+      HealthCheckId: !Ref HealthCheckSecondary
+      ResourceRecords:
+        - !Ref SecondaryCloudFrontDomain
+
+  # CloudWatch Alarms for Health Check Failures
+  HealthCheckAlarmPrimary:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: 'Route53-HealthCheck-Primary-Failed'
+      AlarmDescription: 'Primary region (us-east-1) health check failed'
+      MetricName: HealthCheckStatus
+      Namespace: AWS/Route53
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      Dimensions:
+        - Name: HealthCheckId
+          Value: !Ref HealthCheckPrimary
+      TreatMissingData: breaching
+
+  HealthCheckAlarmSecondary:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: 'Route53-HealthCheck-Secondary-Failed'
+      AlarmDescription: 'Secondary region (ap-southeast-1) health check failed'
+      MetricName: HealthCheckStatus
+      Namespace: AWS/Route53
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      Dimensions:
+        - Name: HealthCheckId
+          Value: !Ref HealthCheckSecondary
+      TreatMissingData: breaching
+
+Outputs:
+  HealthCheckPrimaryId:
+    Description: 'Health Check ID for Primary Region'
+    Value: !Ref HealthCheckPrimary
+    Export:
+      Name: !Sub '${AWS::StackName}-HealthCheck-Primary-ID'
+
+  HealthCheckSecondaryId:
+    Description: 'Health Check ID for Secondary Region'
+    Value: !Ref HealthCheckSecondary
+    Export:
+      Name: !Sub '${AWS::StackName}-HealthCheck-Secondary-ID'
+
+  MainDomainName:
+    Description: 'Main domain name for the API'
+    Value: !Ref DomainName
+    Export:
+      Name: !Sub '${AWS::StackName}-DomainName'
